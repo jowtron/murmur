@@ -1075,12 +1075,22 @@ fn is_video_file(path: &Path) -> bool {
 /// lossless audio too: the services work at 16 kHz mono, so a 44.1 kHz stereo
 /// WAV or FLAC would send several times the bytes for nothing. Lossy formats
 /// (mp3, m4a, opus...) are already smaller than a 16 kHz FLAC and go as-is.
+///
+/// `.qta` (Voice Memos "QuickTime Audio") is the exception among lossy files:
+/// it carries a stereo AAC track *plus* a 4-channel Apple spatial-audio (APAC)
+/// track at roughly twice the bitrate, so the original is ~3.5× the size of a
+/// 16 kHz FLAC. Symphonia decodes the AAC track (first non-null codec) and
+/// skips APAC, so extracting is both smaller and the only thing that works.
 fn upload_transcode_label(path: &Path) -> Option<&'static str> {
     if is_video_file(path) {
         return Some("extracting audio");
     }
     let ext = path.extension()?.to_string_lossy().to_lowercase();
-    matches!(ext.as_str(), "wav" | "wave" | "aif" | "aiff" | "flac").then_some("compressing audio")
+    match ext.as_str() {
+        "qta" => Some("extracting audio"),
+        "wav" | "wave" | "aif" | "aiff" | "flac" => Some("compressing audio"),
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -1091,7 +1101,7 @@ pub async fn scan_directory(path: String) -> Result<Vec<String>, String> {
     }
 
     let extensions = [
-        "flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov",
+        "flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov", "qta",
     ];
     let mut files = Vec::new();
 
