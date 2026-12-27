@@ -58,7 +58,7 @@ Murmur supports four diarization paths, all writing the same `<basename>.diarize
 | **Local transcription** | [whisper-rs](https://github.com/tazz4843/whisper-rs) (whisper.cpp bindings with Metal) |
 | **Local diarization** | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Rust crate, statically linked; pyannote segmentation + NeMo SpeakerNet embedding) |
 | **Cloud diarization** | [AssemblyAI](https://www.assemblyai.com) (Universal-2 / Universal-3 Pro) and [Deepgram](https://deepgram.com) (Nova-3) via REST APIs |
-| **Audio decoding** | [Symphonia](https://github.com/pdeljanov/Symphonia) (pure Rust, supports FLAC/MP3/WAV/OGG/AAC/M4A/WMA/Opus) |
+| **Audio decoding** | [Symphonia](https://github.com/pdeljanov/Symphonia) (pure Rust: FLAC/MP3/WAV/OGG/AAC/M4A), with macOS `afconvert` as the fallback for anything it can't decode (Opus) |
 | **Audio resampling** | [Rubato](https://github.com/HEnquist/rubato) (high-quality sinc interpolation to 16kHz) |
 | **Audio classification** | [YAMNet](https://tfhub.dev/google/yamnet/1) via TensorFlow Lite C API ([libloading](https://github.com/nagisa/rust_libloading) FFI) |
 | **Chapter detection** | LLM via OpenRouter API (configurable model/prompt) |
@@ -76,10 +76,11 @@ No Python. No Electron. The entire backend is Rust.
 
 ### External Dependencies
 - `curl` — used to download Whisper models and podcast episodes (present on macOS by default)
+- `afconvert` / `afinfo` — decode and measure audio Symphonia can't, such as Opus (part of macOS)
 
 ## Supported Audio Formats
 
-FLAC, MP3, WAV, OGG Vorbis, AAC, M4A, WMA, Opus — any format Symphonia can decode.
+FLAC, MP3, WAV, OGG Vorbis, AAC, M4A, M4B, Opus, Voice Memos `.qta`, Messages `.caf`, and the audio track of MP4/M4V/MOV video. WMA files are accepted but only the cloud engines can use them: no local decoder handles WMA.
 
 Chapter embedding is FLAC-only. CUE export works with any format.
 
@@ -171,6 +172,7 @@ Murmur currently only builds for **macOS on Apple Silicon**. The Rust code itsel
 | **metaflac** | bundled binary | `apt install flac` | FLAC installer |
 | **curl** | system | system | system (Win10+) |
 | **symphonia, rubato, lofty** | pure Rust | works | works |
+| **Opus decoding** | system `afconvert` | needs a replacement (e.g. libopus) | needs a replacement (e.g. libopus) |
 | **Tauri webview** | WebKit | WebKitGTK | WebView2 |
 
 ### What a Linux Build Would Require
