@@ -2581,7 +2581,7 @@ btnAddFiles.addEventListener("click", async () => {
   const selected = await open({
     multiple: true,
     filters: [
-      { name: "Audio & Video", extensions: ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov", "qta"] },
+      { name: "Audio & Video", extensions: ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov", "qta", "caf"] },
     ],
   });
   if (selected) {
@@ -2593,7 +2593,7 @@ btnAddFiles.addEventListener("click", async () => {
 // Drag-and-drop of files/folders anywhere on the window. The webview
 // intercepts native drags (Tauri dragDropEnabled default), so HTML5 drop
 // events never fire — Tauri's own event is the only channel.
-const DROP_EXTENSIONS = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov", "qta"];
+const DROP_EXTENSIONS = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "mp4", "m4v", "mov", "qta", "caf"];
 
 getCurrentWebview().onDragDropEvent(async (event) => {
   if (event.payload.type === "enter") {
@@ -2798,7 +2798,7 @@ document.getElementById("btn-convert-cue")!.addEventListener("click", async () =
       // Find matching audio file (same stem, audio extension)
       const dir = path.substring(0, path.lastIndexOf("/"));
       const stem = path.split("/").pop()!.replace(/[._](chapters|llm_chapters|llm_raw|gemini[^.]*|gpt[^.]*|claude[^.]*)\..+$/, "").replace(/\.[^.]+$/, "");
-      const exts = ["flac", "mp3", "wav", "m4a", "m4b", "ogg", "aac", "qta"];
+      const exts = ["flac", "mp3", "wav", "m4a", "m4b", "ogg", "aac", "qta", "caf"];
       let audioPath = "";
       for (const ext of exts) {
         const candidate = `${dir}/${stem}.${ext}`;
@@ -2846,7 +2846,7 @@ async function findAudioForCue(cuePath: string, cueText: string): Promise<string
     if (await invoke<boolean>("file_exists", { path: candidate })) return candidate;
   }
   const stem = cuePath.split("/").pop()!.replace(/\.cue$/, "");
-  for (const ext of ["flac", "mp3", "wav", "m4a", "m4b", "ogg", "aac", "qta"]) {
+  for (const ext of ["flac", "mp3", "wav", "m4a", "m4b", "ogg", "aac", "qta", "caf"]) {
     const candidate = `${dir}/${stem}.${ext}`;
     if (await invoke<boolean>("file_exists", { path: candidate })) return candidate;
   }
@@ -3065,7 +3065,7 @@ btnRunDetect.addEventListener("click", async () => {
         // Strip _transcription_<model> suffix to get the audio stem
         const rawStem = fileName.replace(/\.[^.]+$/, "");
         const stem = rawStem.replace(/_transcription_[^_]+$/, "") || rawStem;
-        const audioExts = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "qta"];
+        const audioExts = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "qta", "caf"];
         let audioPath = "";
         for (const ext of audioExts) {
           const candidate = `${dir}/${stem}.${ext}`;
@@ -3137,7 +3137,7 @@ btnRunDetect.addEventListener("click", async () => {
       const chkModalEmbed = document.getElementById("chk-modal-embed") as HTMLInputElement;
       const chkModalCue = document.getElementById("chk-modal-cue") as HTMLInputElement;
       if (chkModalEmbed.checked || chkModalCue.checked) {
-        const audioExtsEmbed = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "qta"];
+        const audioExtsEmbed = ["flac", "mp3", "wav", "ogg", "m4a", "m4b", "aac", "wma", "opus", "qta", "caf"];
         for (const aext of audioExtsEmbed) {
           const candidate = `${dir}/${stem}.${aext}`;
           const exists = await invoke<boolean>("file_exists", { path: candidate });

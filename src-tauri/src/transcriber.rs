@@ -156,7 +156,93 @@ pub fn audio_to_pcm(path: &Path) -> Result<Vec<f32>, String> {
 /// As `audio_to_pcm`, reporting decode and resample progress. Long audiobooks
 /// spend minutes in here before the transcriber emits anything, so without this
 /// the UI sits at 0% looking hung.
+///
+/// Symphonia has no Opus decoder (Messages voice memos are Opus in a .caf, and
+/// .opus files are Opus in Ogg), so anything it can't open is handed to macOS's
+/// own `afconvert` and the resulting WAV is decoded instead.
 pub fn audio_to_pcm_with_progress(
+    path: &Path,
+    progress: Option<StageProgress>,
+) -> Result<Vec<f32>, String> {
+    if symphonia_can_decode(path) {
+        return decode_with_symphonia(path, progress);
+    }
+    if let Some(cb) = &progress {
+        if let Ok(mut f) = cb.lock() {
+            f(0.0, "decoding");
+        }
+    }
+    match SystemDecoded::new(path) {
+        Ok(wav) => decode_with_symphonia(&wav.0, progress),
+        // Symphonia's own error first: it names what is wrong with the file.
+        Err(system_err) => match decode_with_symphonia(path, progress) {
+            Ok(pcm) => Ok(pcm),
+            Err(e) => Err(format!("{} (macOS decoder: {})", e, system_err)),
+        },
+    }
+}
+
+/// Whether symphonia can both demux the file and decode its first real track.
+/// Reads only the headers.
+fn symphonia_can_decode(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        // Let the normal path report the open failure.
+        return true;
+    };
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let Ok(probed) = symphonia::default::get_probe().format(
+        &hint,
+        mss,
+        &FormatOptions::default(),
+        &MetadataOptions::default(),
+    ) else {
+        return false;
+    };
+    probed
+        .format
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
+        .is_some_and(|t| {
+            symphonia::default::get_codecs()
+                .make(&t.codec_params, &DecoderOptions::default())
+                .is_ok()
+        })
+}
+
+/// A temporary 16 kHz WAV made by `afconvert`, deleted on drop. Channels are
+/// left alone so the mono mixdown stays in one place (`decode_with_symphonia`).
+struct SystemDecoded(PathBuf);
+
+impl SystemDecoded {
+    fn new(path: &Path) -> Result<Self, String> {
+        // Constructed before the conversion so a failed run's partial file is
+        // cleaned up too.
+        let out = Self(std::env::temp_dir().join(format!("murmur-decode-{}.wav", uuid::Uuid::new_v4())));
+        let result = std::process::Command::new("/usr/bin/afconvert")
+            .args(["-f", "WAVE", "-d", "LEI16@16000", "-r", "127"])
+            .arg(path)
+            .arg(&out.0)
+            .output()
+            .map_err(|e| format!("could not run afconvert: {}", e))?;
+        if !result.status.success() {
+            return Err(String::from_utf8_lossy(&result.stderr).trim().to_string());
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for SystemDecoded {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn decode_with_symphonia(
     path: &Path,
     progress: Option<StageProgress>,
 ) -> Result<Vec<f32>, String> {
@@ -338,8 +424,22 @@ pub fn audio_to_pcm_with_progress(
     Ok(out)
 }
 
-/// Get audio duration in seconds using symphonia
+/// Get audio duration in seconds, asking macOS when symphonia can't tell.
 pub fn get_duration(path: &Path) -> Result<f64, String> {
+    symphonia_duration(path).or_else(|e| system_duration(path).ok_or(e))
+}
+
+/// Duration from `afinfo`, whose output has a line like
+/// `estimated duration: 667.540000 sec`.
+fn system_duration(path: &Path) -> Option<f64> {
+    let out = std::process::Command::new("/usr/bin/afinfo").arg(path).output().ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("estimated duration:")?.split_whitespace().next()?.parse().ok())
+        .filter(|d: &f64| *d > 0.0)
+}
+
+fn symphonia_duration(path: &Path) -> Result<f64, String> {
     let file = std::fs::File::open(path)
         .map_err(|e| format!("Failed to open audio file: {}", e))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
@@ -1135,5 +1235,60 @@ mod chunk_boundary_tests {
             "cut at {:.1}s did not land in the 292-294s gap",
             cut as f64 / SAMPLE_RATE as f64
         );
+    }
+}
+
+#[cfg(test)]
+mod system_decoder_tests {
+    use super::{audio_to_pcm, get_duration, symphonia_can_decode};
+    use std::process::Command;
+
+    /// Two seconds of tone in the right channel only, as Opus in a CAF. Checks
+    /// the macOS fallback runs, keeps the length, and mixes both channels.
+    #[test]
+    fn opus_caf_decodes_through_macos() {
+        let base = std::env::temp_dir().join(format!("murmur-test-{}", uuid::Uuid::new_v4()));
+        let (wav, caf) = (base.with_extension("wav"), base.with_extension("caf"));
+        let rate = 48000u32;
+        let mut data = Vec::new();
+        for i in 0..rate * 2 {
+            let v = (i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 0.5;
+            data.extend(0i16.to_le_bytes());
+            data.extend(((v * 32767.0) as i16).to_le_bytes());
+        }
+        let mut bytes = Vec::new();
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data.len() as u32).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(rate.to_le_bytes());
+        bytes.extend((rate * 4).to_le_bytes());
+        bytes.extend(4u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend((data.len() as u32).to_le_bytes());
+        bytes.extend(&data);
+        std::fs::write(&wav, bytes).unwrap();
+        let made = Command::new("/usr/bin/afconvert")
+            .args(["-f", "caff", "-d", "opus"])
+            .args([&wav, &caf])
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        let decodable = symphonia_can_decode(&caf);
+        let pcm = audio_to_pcm(&caf);
+        let duration = get_duration(&caf);
+        let _ = std::fs::remove_file(&wav);
+        let _ = std::fs::remove_file(&caf);
+
+        assert!(!decodable, "symphonia gained Opus: the fallback may be removable");
+        let pcm = pcm.unwrap();
+        assert!((pcm.len() as f64 / 16000.0 - 2.0).abs() < 0.1, "{} samples", pcm.len());
+        let rms = (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt();
+        assert!(rms > 0.1, "right channel lost in the mixdown: rms {}", rms);
+        assert!((duration.unwrap() - 2.0).abs() < 0.1);
     }
 }
